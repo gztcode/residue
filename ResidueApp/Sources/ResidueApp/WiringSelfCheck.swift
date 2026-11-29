@@ -904,6 +904,57 @@ enum WiringSelfCheck {
             "schedule.json 已落盘（运行期态，不进 M6 计量）"
         )
 
+        print("\n--- 6. 作业卡住也不能停摆（P-014：超时照样排下一次）---")
+        // **可控的卡死替身**：作业在这里永远不返回（`Task.sleep` 是挂起，不是堵死主线程 ——
+        // 堵死主线程的话超时路本身也跑不起来，那就测不出东西了）。
+        // 预算注入 0.5 s（生产路径是 600 s，同源于 `ScanEngine.fullScanTimeout`）。
+        let hangDir = dir.appendingPathComponent("hangstate")
+        try? FileManager.default.createDirectory(at: hangDir, withIntermediateDirectories: true)
+        var timedOut = 0
+        let hangRunner = ScheduledRunner(
+            directory: hangDir,
+            executionBudget: 0.5,
+            onTimeout: { timedOut += 1 },
+            work: { _ in try? await Task.sleep(for: .seconds(3600)) }
+        )
+        hangRunner.start(loginItemAllows: true)
+        let deadline5 = Date().addingTimeInterval(5)
+        while Date() < deadline5 && timedOut == 0 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        check(timedOut == 1, "作业卡住时判定超时并回调（不静默）")
+        check(hangRunner.nextScheduledAt != nil, "超时后仍排下一次（一次卡死 ≠ 永久停摆）")
+        if let next = hangRunner.nextScheduledAt {
+            check(next.timeIntervalSinceNow > 23 * 3600,
+                  "下一次仍是约 24 h 之后（超时不推后名义链，P-011）")
+        }
+        // 超时也要记账：名义基准与实际触发时刻**分开**落盘（P-011 的状态形状）
+        let hangStateURL = hangDir.appendingPathComponent("schedule.json")
+        if let data = try? Data(contentsOf: hangStateURL),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            check(obj["lastRun"] != nil, "超时后仍写入名义基准 lastRun（记账不留空白）")
+            check(obj["lastFireAt"] != nil, "实际触发时刻单独落盘 lastFireAt（名义 vs 实际分离）")
+        } else {
+            check(false, "超时后仍写入名义基准 lastRun（记账不留空白）")
+        }
+        // **抖动只作用于排 Timer 那一下**（P-011）：已排槽位的名义时刻必须等于
+        // 刚写回的基准，抖动只体现在 `fireAt - nominal` 上（且落在 [0, jitterMax)）。
+        if let armed = hangRunner.armedSlot, let base = hangRunner.state.lastRun {
+            check(
+                abs(armed.nominal.timeIntervalSince(base)
+                    - SchedulePolicy.default.dailyInterval) < 0.001,
+                "下一轮名义 = 写回的基准 + 24 h（抖动没渗进基准，P-011）"
+            )
+            let offset = armed.fireAt.timeIntervalSince(armed.nominal)
+            check(offset >= 0 && offset < 3600,
+                  "抖动只落在当次 [0, jitterMax)（不累积，P-011）")
+            check(abs(offset - SchedulePlanner.jitter(for: armed.nominal)) < 0.001,
+                  "排 Timer 用的偏移 = 该名义日的抖动（无第二套算法）")
+        } else {
+            check(false, "超时结算后仍有已排槽位（P-011）")
+        }
+        hangRunner.stop()
+
         print("\n==============================================")
         print("通过 \(pass) 项 / 失败 \(fail) 项")
         print("==============================================")

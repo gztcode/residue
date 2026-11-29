@@ -249,9 +249,12 @@ final class AppModel {
     /// 启动定时任务。**登录项非 `.enabled` 直接不排**（ADR-02）。
     private func startScheduler() {
         if scheduler == nil {
-            scheduler = ScheduledRunner { [weak self] mode in
-                await self?.scheduledWork(mode: mode)
-            }
+            scheduler = ScheduledRunner(
+                onTimeout: { [weak self] in self?.reportScheduleTimeout() },
+                work: { [weak self] mode in
+                    await self?.scheduledWork(mode: mode)
+                }
+            )
         }
         restartScheduler()
     }
@@ -276,6 +279,31 @@ final class AppModel {
         await runScan(mode: mode)
         guard contents.header.autoDeleteEnabled else { return }
         await executeBatch()
+    }
+
+    /// 定时作业超时（**E-105**「已超时，可续扫」）。
+    ///
+    /// ## 超时**不等于停摆**
+    ///
+    /// 超时后下一次已经排好了（`ScheduledRunner` 负责，本类不重复排）。
+    /// 本方法只负责**让用户看得见** —— 静默超时 = 用户以为「每天都在跑」，
+    /// 实际那一轮早就卡死了；而卡死的扫描一直占着 `isScanning`，
+    /// 后面的轮次全被 `runScan` 的闸挡掉 ⇒ 用户看到的现象是
+    /// 「每天扫一次，但什么都不变」。**必须报出来。**
+    ///
+    /// ## 为什么用 E-105
+    ///
+    /// `DiagnosticCode.e105` = 「已超时，可续扫」，归类「超时」（R2 §6；N1 的 600 s）。
+    /// 超时中断后扫描侧自己落断点（`abortedCheckpoints`）、写 `scan.jsonl`，
+    /// **已落盘的记录保留不回滚** —— 语义与 E-105 一致。
+    private func reportScheduleTimeout() {
+        errorMessage = describe(
+            .e105,
+            detail: L.pick(
+                "定时任务超过单次执行预算（\(Int(ScanEngine.fullScanTimeout)) 秒），已放弃等待并重排下一次",
+                "The scheduled task exceeded its budget (\(Int(ScanEngine.fullScanTimeout)) s); it was abandoned and the next run was rescheduled"
+            )
+        )
     }
 
     /// 按当前状态重排定时任务（登录项态或自动删除态变化后调用）。
@@ -307,9 +335,12 @@ final class AppModel {
         loginItemState = loginItem.currentState()
         locationWarning = LoginItemManager.locationWarning()
         if scheduler == nil {
-            scheduler = ScheduledRunner { [weak self] mode in
-                await self?.scheduledWork(mode: mode)
-            }
+            scheduler = ScheduledRunner(
+                onTimeout: { [weak self] in self?.reportScheduleTimeout() },
+                work: { [weak self] mode in
+                    await self?.scheduledWork(mode: mode)
+                }
+            )
         }
         restartScheduler()
         rebuild()
