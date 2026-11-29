@@ -140,7 +140,7 @@ final class SchedulePlannerTests: XCTestCase {
     func testJitteredFireDateNeverEarlierThanBase() {
         let last = t0.addingTimeInterval(-3600)
         let base = SchedulePlanner.nextFireDate(lastRun: last, now: t0)
-        let jittered = SchedulePlanner.nextFireDateWithJitter(lastRun: last, now: t0)
-        XCTAssertGreaterThanOrEqual(jittered, base)
+        let slot = SchedulePlanner.fireSlot(lastNominal: last, now: t0)
+        XCTAssertGreaterThanOrEqual(slot.fireAt, base)
     }
 }

@@ -121,15 +121,15 @@
 | 2 | **视觉基线 → v1.1** | B1 减内容（冻结时点上移表头，数据行统一 32pt）；B2 改优先级（主行动 > 焦点环 > 选中态）+ 逐行标记永久不进信号色；A1/A3 落点确定；**A2 挂起待产品确认** |
 | 3 | **C1 致命缺陷已修** | `make_app.sh` 的 `--timestamp=none` 原落在**真身份分支** → 公证必被拒且静默。已改为真身份带 `--timestamp`，并加「无时间戳即失败」断言 |
 | 4 | **C2 架构性错误已修** | 为 `ImageRenderer` 删掉产品 `ScrollView` → ② 页 200 行只能看 17 行。改为环境开关：产品走 ScrollView、渲染走直排 |
-| 5 | **C3 验证脚本说谎已修** | `verify_a5.sh` 把「SMAppService 未实现」记成「环境所限」。已改为先 grep 代码再判身份 → 现如实显示「**未实现**：源码 0 处」 |
+| 5 | **C3 验证脚本说谎已修** | `verify_a5.sh` 把「SMAppService 未实现」记成「环境所限」。已改为先 grep 代码再判身份 → 现如实显示「**未实现**：源码 0 处」｜**【2026-11-28 复核 · P-033】** 源码现有 **11 处** ⇒ 该「未实现」分支**已不再触发**，脚本现显示「**已实现（11 处），但 ad-hoc 下必抛 kSMErrorInvalidSignature —— 需真身份验证**」（**判据本身仍然对**：先 grep 再判身份） |
 | 6 | 设计走查 16 条中的真 bug | 只读态文案 0 引用（已接上）、⑤ 矩阵 5/7 项是 `.text`（已拆 `.metric`）、token 偏离（5pt→4、2pt→4、Capsule→radius.control 已改） |
 
 ### 新增发现的缺口
 
 | # | 缺口 | 性质 |
 |---|---|---|
-| N1 | ~~**`SMAppService` 源码 0 处** — 登录项未实现~~ **【已失效 · 2026-11-21 复核】** | 原记：**功能缺失**，不是环境所限。A-10 第 7 步因此不可达，与有没有身份无关。复核：`LoginItemManager.swift` 已实现四态映射与注册/注销 |
-| N2 | ~~**定时任务调度器未实现**~~ **【已失效 · 2026-11-21 复核】** | 原记：同上。复核：`SchedulePlanner` 纯函数 + `AppModel` 执行点已接线 |
+| N1 | ~~**`SMAppService` 源码 0 处** — 登录项未实现~~ **【已失效 · 2026-11-21 复核】** | 原记：**功能缺失**，不是环境所限。A-10 第 7 步因此不可达，与有没有身份无关。复核：`LoginItemManager.swift` 已实现四态映射与注册/注销｜**【2026-11-28 复核 · P-033】** 现 **11 处**（`status` / `register` / `unregister` / `openSystemSettings`），③ 页已接注册入口，注册失败有提示 |
+| N2 | ~~**定时任务调度器未实现**~~ **【已失效 · 2026-11-21 复核】** | 原记：同上。复核：`SchedulePlanner` 纯函数 + `AppModel` 执行点已接线｜**【2026-11-28 复核 · P-033】** `ScheduledRunner`（`Timer.scheduledTimer`）**已在 App 生命周期里启动**（`AppModel.init` → `startScheduler()` → `ScheduledRunner.start()`），且作业卡住会**照排下一次**（P-014，600 s 预算同源于 `ScanEngine.fullScanTimeout`）。**但仍无后台常驻作业**（`LaunchAgent` / `launchctl` **0 处**）⇒ **App 不开着，定时任务不会发生** |
 | N3 | ~~无 `CFBundleIconFile` / 无 `.icns`~~ **【已失效 · 2026-11-21 复核】** | 原记：Finder / 登录项 / TCC 面板显示通用白纸图标，影响可发现性。复核：`Resources/Residue.icns` 存在，`make_app.sh` 已拷入 |
 | N4 | ~~无 `NSApplicationDelegate`~~ **【已失效 · 2026-11-21 复核】** | 原记：`LSUIElement` 下 `open -a` 无反应，用户以为 App 坏了。复核：`AppDelegate.swift` 已提供并接入 |
 | N5 | `Window` + `@State`：关窗即销毁状态 | 接真实 Metrics 后等于「关窗即取消扫描且无提示」 |
@@ -154,7 +154,7 @@
 | # | 缺口 | 依据 | 证据 |
 |---|---|---|---|
 | 1 | **数据层接线** | 常在线 NO-GO 第 1 条 | `--verify-wiring` 真走「首启落盘 → 扫描 → 落盘 → 清除 → 导出」 |
-| 2 | **登录项 + 定时任务** | 常在线 NO-GO 第 3 条 | `SMAppService` 10 处；`loginItemAllows=false` 时 fired=0 |
+| 2 | **登录项 + 定时任务** | 常在线 NO-GO 第 3 条 | `SMAppService` **11 处**；`ScheduledRunner` **已在 App 生命周期启动**（`AppModel.init` → `startScheduler()`，受 ADR-02 门控）；`loginItemAllows=false` 时 fired=0；`--verify-wiring` **125 项**全过（含「从未运行 → 首启补跑」）｜**仍缺无人值守启动点**（`LaunchAgent` 0 处，App 不开着就不会跑） |
 | 3 | **`LSUIElement` 契约违例** | ADR-02「不设」 | 已删 key + 校验断言改向（原断言钉在错的一侧） |
 | 4 | **导出脱敏报告** | AC-13 G-5 | `onExport` 原为空实现；现 `Redactor.export` 已接，自检含证伪通道 |
 | 5 | **AC-10 采集开关** | AC-10 | `collectionStopped` 原硬编码 `false`；现 `Preferences` 持久化 + `CollectionPolicy` 在 Core |
@@ -178,7 +178,7 @@
 
 | 次 | 脚本 | 谎在哪 |
 |---|---|---|
-| 1 | `verify_a5` | 把「`SMAppService` 未实现」记成「环境所限」 |
+| 1 | `verify_a5` | 把「`SMAppService` 未实现」记成「环境所限」（**2026-11-28 复核**：源码已 11 处 ⇒ 该分支不再触发，脚本现报「已实现但需真身份」） |
 | 2 | `verify_a9` | `grep -E 'StateFile('` —— `(` 是元字符 → 报未接线而实际已接 |
 | 3 | `verify_a5` | `LSUIElement` 断言写成与 ADR-02 相反 |
 | 4 | `verify_a5` | C1 断言命中注释里的留痕 |
